@@ -2589,7 +2589,12 @@ s_log (char loglevel, char *string)
 #endif
     if (s_logstream || s_logsender) {
         time_t curtime = time (NULL);
-        struct tm *loctime = localtime (&curtime);
+#if defined (__WINDOWS__)
+        struct tm *loctime = localtime (&curtime);   //  thread-local in the Windows CRT
+#else
+        struct tm loctime_buf;    //  localtime () shares one buffer between threads
+        struct tm *loctime = localtime_r (&curtime, &loctime_buf);
+#endif
         char date [20];
         strftime (date, 20, "%y-%m-%d %H:%M:%S", loctime);
         char log_text [1024];
