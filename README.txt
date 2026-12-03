@@ -145,6 +145,17 @@ Which we install like this (using the Debian-style apt-get package manager):
     # only execute this next line if interested in updating the man pages as well (adds to build time):
     sudo apt-get install -y asciidoc
 
+On openSUSE, install them with zypper:
+
+    sudo zypper refresh
+    sudo zypper install -y \
+        git gcc gcc-c++ make libtool \
+        pkg-config autoconf automake cmake \
+        libuuid-devel valgrind
+
+    # only execute this next line if interested in updating the man pages as well (adds to build time):
+    sudo zypper install -y asciidoc
+
 Here's how to build CZMQ from GitHub (building from packages is very similar, you don't clone a repo but unpack a tarball), including the libzmq (ZeroMQ core) library (NOTE: skip ldconfig on OSX):
 
     git clone https://github.com/zeromq/libzmq.git
