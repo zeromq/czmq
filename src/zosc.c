@@ -221,7 +221,7 @@ zosc_frommem (char *data, size_t size)
     size_t format_start = 0;
 
     // an OSC message always starts with a null terminated string
-    while (data[needle] != '\0' && needle < size )
+    while ( needle < size && data[needle] != '\0' )
         needle++;
     if ( needle >= size )
     {
@@ -231,7 +231,7 @@ zosc_frommem (char *data, size_t size)
     needle++;
 
     // find the format string
-    while( data[needle] != ',' && needle < size)
+    while( needle < size && data[needle] != ',' )
         needle++;
     if (needle >= size )
     {
