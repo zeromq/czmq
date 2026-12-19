@@ -221,7 +221,7 @@ zosc_frommem (char *data, size_t size)
     size_t format_start = 0;
 
     // an OSC message always starts with a null terminated string
-    while (data[needle] != '\0' )
+    while (data[needle] != '\0' && needle < size )
         needle++;
     if ( needle >= size )
     {
@@ -231,8 +231,13 @@ zosc_frommem (char *data, size_t size)
     needle++;
 
     // find the format string
-    while( data[needle] != ',' )
+    while( data[needle] != ',' && needle < size)
         needle++;
+    if (needle >= size )
+    {
+        zsys_error("invalid OSC message we can't find the format string");
+        return NULL;
+    }
     format_start = needle;   // save needle location for later
     // find end of format string
     while (needle < size && data[needle] != '\0' )
