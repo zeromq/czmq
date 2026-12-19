@@ -177,7 +177,12 @@ char *
 zclock_timestr (void)
 {
     time_t curtime = time (NULL);
-    struct tm *loctime = localtime (&curtime);
+#if defined (__WINDOWS__)
+    struct tm *loctime = localtime (&curtime);   //  thread-local in the Windows CRT
+#else
+    struct tm loctime_buf;    //  localtime () shares one buffer between threads
+    struct tm *loctime = localtime_r (&curtime, &loctime_buf);
+#endif
     char formatted [20];
     strftime (formatted, 20, "%Y-%m-%d %H:%M:%S", loctime);
     return strdup (formatted);
@@ -193,7 +198,12 @@ void
 zclock_log (const char *format, ...)
 {
     time_t curtime = time (NULL);
-    struct tm *loctime = localtime (&curtime);
+#if defined (__WINDOWS__)
+    struct tm *loctime = localtime (&curtime);   //  thread-local in the Windows CRT
+#else
+    struct tm loctime_buf;    //  localtime () shares one buffer between threads
+    struct tm *loctime = localtime_r (&curtime, &loctime_buf);
+#endif
     char formatted [20];
     strftime (formatted, 20, "%y-%m-%d %H:%M:%S ", loctime);
     printf ("%s", formatted);
