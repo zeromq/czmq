@@ -705,58 +705,100 @@ zosc_unpack (zframe_t *frame)
     return zosc_fromframe(frame);
 }
 
+//  Append a printf-formatted string to a dynamically growing heap buffer,
+//  keeping *buffer, *size (capacity) and *len consistent and reallocating
+//  when the buffer would otherwise overflow.
+static void
+s_dump_append (char **buffer, size_t *size, size_t *len, const char *fmt, ...)
+{
+    va_list args;
+    va_start (args, fmt);
+    va_list measure;
+    va_copy (measure, args);
+    int needed = vsnprintf (NULL, 0, fmt, measure);
+    va_end (measure);
+    if (needed < 0) {
+        va_end (args);
+        return;
+    }
+    if (*len + (size_t) needed + 1 > *size) {
+        size_t new_size = *size ? *size : 1024;
+        while (*len + (size_t) needed + 1 > new_size)
+            new_size *= 2;
+        char *grown = (char *) realloc (*buffer, new_size);
+        assert (grown);
+        *buffer = grown;
+        *size = new_size;
+    }
+    vsnprintf (*buffer + *len, *size - *len, fmt, args);
+    va_end (args);
+    *len += (size_t) needed;
+}
+
 //  Dump OSC message to stdout, for debugging and tracing.
 char *
 zosc_dump (zosc_t *self)
 {
     assert(self);
     assert(self->format);
-    char *out = (char *)malloc(1024);
+    size_t out_size = 1024;
+    char *out = (char *)malloc(out_size);
+    assert(out);
 
+    const size_t chunk_sz = zchunk_size( self->chunk );
     size_t needle = self->data_begin;
     int i=0;
-    int out_len = sprintf(out, "%s %s", self->address, self->format);
+    size_t out_len = 0;
+    s_dump_append(&out, &out_size, &out_len, "%s %s", self->address, self->format);
     while(self->format[i])
     {
         switch (self->format[i])
         {
             case 'i' :
             {
+                if ( needle + sizeof (uint32_t) > chunk_sz ) goto truncated;
                 void *data = zchunk_data( self->chunk ) + needle;
                 int32_t int_v = (int32_t)ntohl(*(uint32_t *)data);
-                out_len += sprintf(&out[out_len], " %i", int_v);
+                s_dump_append(&out, &out_size, &out_len, " %i", int_v);
                 needle += sizeof (uint32_t);
                 break;
             }
             case 'h':
             {
-                uint64_t int_v = ntohll(*(uint64_t*)(zchunk_data( self->chunk ) + (needle * sizeof (char) )));
-                out_len += sprintf(&out[out_len], " %ld", (long)int_v);
+                if ( needle + sizeof (uint64_t) > chunk_sz ) goto truncated;
+                uint64_t int_v = ntohll(*(uint64_t*)(zchunk_data( self->chunk ) + needle));
+                s_dump_append(&out, &out_size, &out_len, " %ld", (long)int_v);
                 needle += sizeof (uint64_t);
                 break;
             }
             case 'f':
             {
+                if ( needle + sizeof (uint32_t) > chunk_sz ) goto truncated;
                 uint32_t flt_v = ntohl(*(uint32_t*)(zchunk_data( self->chunk ) + needle));
                 float *v = (float *)&flt_v;  // hackish
-                out_len += sprintf(&out[out_len], " %.6f", (double)*v);
+                s_dump_append(&out, &out_size, &out_len, " %.6f", (double)*v);
                 needle += sizeof (float);
                 break;
             }
             case 'd':
             {
+                if ( needle + sizeof (uint64_t) > chunk_sz ) goto truncated;
                 uint64_t dbl_v = ntohll(*(uint64_t*)(zchunk_data( self->chunk ) + needle));
                 double *v = (double *)&dbl_v;
-                out_len += sprintf(&out[out_len], " %f", *v);
+                s_dump_append(&out, &out_size, &out_len, " %f", *v);
                 needle += sizeof (double);
                 break;
             }
             case 's':
             {
+                if ( needle >= chunk_sz ) goto truncated;
                 //  not sure if the double pointer is the way to go
                 char *str = (char*)(zchunk_data( self->chunk ) + needle);
-                out_len += sprintf(&out[out_len], " %s", str);
-                size_t l = strlen((char*)(zchunk_data( self->chunk ) + needle));
+                //  the string must be NUL-terminated within the chunk bounds
+                char *end = (char *)memchr(str, '\0', chunk_sz - needle);
+                if ( !end ) goto truncated;
+                s_dump_append(&out, &out_size, &out_len, " %s", str);
+                size_t l = (size_t)(end - str);
                 needle += l + 1;
                 needle = (needle + 3) & (size_t)~0x03;
                 break;
@@ -765,16 +807,18 @@ zosc_dump (zosc_t *self)
                 break;
             case 'c':
             {
+                if ( needle + sizeof (int) > chunk_sz ) goto truncated;
                 char chr = (*(char*)(zchunk_data( self->chunk ) +
                                         needle + 3));
-                out_len += sprintf(&out[out_len], " %c", chr);
+                s_dump_append(&out, &out_size, &out_len, " %c", chr);
                 needle += sizeof (int);  // advance multitude of 4!
                 break;
             }
             case 'm':
             {
+                if ( needle + sizeof (uint32_t) > chunk_sz ) goto truncated;
                 uint32_t midi = ntohl(*(uint32_t *)(zchunk_data( self->chunk ) + needle));
-                out_len += sprintf(&out[out_len], " 0x%08x", midi);
+                s_dump_append(&out, &out_size, &out_len, " 0x%08x", midi);
                 needle += sizeof (uint32_t);
                 break;
             }
@@ -802,6 +846,7 @@ zosc_dump (zosc_t *self)
         }
         i++;
     }
+truncated:
     return out;
 }
 
@@ -859,7 +904,15 @@ s_require_indexes(zosc_t *self)
             }
             case 's':
             {
-                size_t l = strlen((char*)(zchunk_data( self->chunk ) + needle));
+                size_t chunk_sz = zchunk_size( self->chunk );
+                if ( needle >= chunk_sz )
+                {
+                    needle = chunk_sz;
+                    break;
+                }
+                char *str = (char*)(zchunk_data( self->chunk ) + needle);
+                char *end = (char *)memchr(str, '\0', chunk_sz - needle);
+                size_t l = end ? (size_t)(end - str) : (chunk_sz - needle - 1);
                 needle += l + 1;
                 needle = (needle + 3) & (size_t)~0x03;
                 break;
